@@ -3,10 +3,13 @@ import { SettingsService } from '../services/settings.service';
 import { DbService } from '../services/db.service';
 import { cairoDate } from '../utils/date';
 import { ChatContent, GeminiClient } from './gemini.client';
+import { AiAttachment, AiPart } from './ai.types';
 
 export interface PersonalMsg {
   role: 'user' | 'assistant';
   text: string;
+  /** أسماء الملفات اللي اتبعتت (الملفات نفسها مابتتخزنش) */
+  files?: { name: string; kind: AiAttachment['kind'] }[];
   at: string;
 }
 
@@ -29,11 +32,12 @@ export class PersonalAiService {
   /** آخر حاجة اتعلمها (بتظهر تحت الرد) */
   readonly learned = signal<string[]>([]);
 
-  async ask(text: string, signal?: AbortSignal): Promise<string> {
+  async ask(text: string, atts: AiAttachment[] = [], signal?: AbortSignal): Promise<string> {
     const q = text.trim();
-    if (!q) return '';
+    if (!q && !atts.length) return '';
     const history = this.messages();
-    this.messages.set([...history, { role: 'user', text: q, at: new Date().toISOString() }]);
+    const files = atts.map((a) => ({ name: a.name, kind: a.kind }));
+    this.messages.set([...history, { role: 'user', text: q, files, at: new Date().toISOString() }]);
     this.learned.set([]);
     try {
       const [about, memory, work] = await Promise.all([
@@ -41,9 +45,12 @@ export class PersonalAiService {
         this.settings.get<string[]>(PERSONAL_KEYS.memory, []),
         this.workToday(),
       ]);
-      const contents: ChatContent[] = history.slice(-12).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.role === 'user' ? m.text : JSON.stringify({ reply: m.text, remember: [] }) }] }));
+      const contents: ChatContent[] = history.slice(-12).map((m) => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        parts: [{ text: m.role === 'user' ? (m.text || '') + (m.files?.length ? ' [sent earlier: ' + m.files.map((f) => f.kind + ' ' + f.name).join(', ') + ']' : '') : JSON.stringify({ reply: m.text, remember: [] }) }],
+      }));
       while (contents.length && contents[0].role === 'model') contents.shift();
-      contents.push({ role: 'user', parts: [{ text: q }] });
+      contents.push({ role: 'user', parts: userParts(q, atts) });
       const merged: ChatContent[] = [];
       for (const c of contents) {
         const prev = merged[merged.length - 1];
@@ -86,6 +93,7 @@ export class PersonalAiService {
     const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', weekday: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date());
     return `You are the personal assistant of the owner of a digital agency in Egypt (Cairo). Now: ${now}, ${cairoDate()}.
 He asks anything: what to eat or drink, his day, ideas, advice, quick facts.
+He may send a voice note (answer what he says in it), photos (e.g. a menu, a meal, a screenshot) or a text file — use them to answer.
 
 STYLE (strict):
 - Egyptian Arabic, friendly but SHORT: max 3 short sentences, or a tiny list of max 3 items.
@@ -118,6 +126,20 @@ ${work || '(nothing due)'}`;
       return '';
     }
   }
+}
+
+function userParts(text: string, atts: AiAttachment[]): AiPart[] {
+  const parts: AiPart[] = [];
+  if (text) parts.push({ text });
+  for (const a of atts) {
+    if (a.kind === 'text') parts.push({ text: `[Attached text file "${a.name}"]\n` + (a.text || '').slice(0, 100_000) });
+    else if (a.data) {
+      parts.push({ text: `[Attached ${a.kind} "${a.name}"]` });
+      parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+    }
+  }
+  if (!parts.length) parts.push({ text: '(empty)' });
+  return parts;
 }
 
 function load(): PersonalMsg[] {
