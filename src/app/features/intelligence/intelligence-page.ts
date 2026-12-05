@@ -13,19 +13,25 @@ import { PageHeader } from '../../shared/components/page-header';
 import { Badge } from '../../shared/components/badge';
 import { Icon } from '../../shared/components/icon';
 import { EmptyState, Loading } from '../../shared/components/state-views';
+import { AiFinanceAnswer, AiRecommendations, FinanceAiService } from '../../core/ai/finance-ai.service';
+import { aiErrorMessage } from '../../core/ai/gemini.client';
+import { ToastService } from '../../core/services/toast.service';
 
 type Tab = 'insights' | 'profit' | 'assistant' | 'simulator';
 
 interface Chat {
   q: string;
-  a: AssistantAnswer;
+  /** إجابة Gemini */
+  ai?: AiFinanceAnswer;
+  /** إجابة محلية (لو الـ AI مش متاح) */
+  a?: AssistantAnswer;
 }
 
 @Component({
   selector: 'app-intelligence-page',
   imports: [RouterLink, PageHeader, Badge, Icon, EmptyState, Loading],
   template: `
-    <app-page-header [title]="lang.t('BENZED Financial Intelligence', 'BENZED للذكاء المالي')" [subtitle]="lang.t('Rule-based analysis of your recorded data. Every recommendation shows the numbers behind it.', 'تحليل قائم على قواعد لبياناتك المسجلة. كل توصية تعرض الأرقام التي بُنيت عليها.')" />
+    <app-page-header [title]="lang.t('BENZED Financial Intelligence', 'BENZED للذكاء المالي')" [subtitle]="lang.t('Gemini-powered analysis of your books. Every recommendation shows the numbers behind it.', 'تحليل لدفاترك بـ Gemini. كل اقتراح بيوضح الأرقام اللي اتبنى عليها.')" />
     <div class="tabs mb-3">
       <button class="tab" [class.active]="tab() === 'insights'" type="button" (click)="tab.set('insights')">{{ lang.t('Insights', 'التحليلات') }}</button>
       <button class="tab" [class.active]="tab() === 'profit'" type="button" (click)="tab.set('profit')">{{ lang.t('Profitability', 'الربحية') }}</button>
@@ -38,6 +44,44 @@ interface Chat {
     } @else {
       @switch (tab()) {
         @case ('insights') {
+          <div class="card card-pad mb-3" style="border-inline-start: 4px solid var(--primary)">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <div class="font-semibold">✨ {{ lang.t('Gemini recommendations', 'اقتراحات Gemini') }}</div>
+                <div class="text-[12.5px] text-muted">{{ lang.t('Gemini reads a summary of your books (P&L, cash, receivables, profitability) and suggests what to do.', 'Gemini بيقرا ملخص دفاترك (الأرباح، الكاش، المستحقات، الربحية) ويقولك تعمل إيه.') }}</div>
+              </div>
+              <button class="btn btn-primary" type="button" (click)="loadRecs()" [disabled]="recsLoading()">
+                <app-icon name="spark" [size]="15" /> {{ recsLoading() ? lang.t('Analyzing…', 'بيحلّل…') : recs() ? lang.t('Refresh', 'حدّث') : lang.t('Get recommendations', 'هات الاقتراحات') }}
+              </button>
+            </div>
+            @if (recs(); as r) {
+              @if (r.headline) {
+                <div class="mt-3 font-semibold text-[14px]">{{ r.headline }}</div>
+              }
+              <div class="flex flex-col gap-2.5 mt-3">
+                @for (x of r.recommendations; track $index) {
+                  <div class="p-3 rounded-lg" style="background: var(--surface-2)" [style.border-inline-start]="'4px solid ' + sevHex(x.severity)">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <div class="font-semibold">{{ x.title }}</div>
+                      <app-badge [color]="sevColor(x.severity)">{{ sevLabel(x.severity) }}</app-badge>
+                    </div>
+                    <div class="text-[13px] mt-1">{{ x.detail }}</div>
+                    @if (x.evidence.length) {
+                      <div class="mt-2 text-[12.5px]">
+                        @for (e of x.evidence; track $index) {
+                          <div class="flex justify-between gap-3"><span class="text-muted">{{ e.label }}</span><b>{{ e.value }}</b></div>
+                        }
+                      </div>
+                    }
+                    @if (x.action) {
+                      <div class="mt-2 text-[13px]">👉 <b>{{ x.action }}</b></div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+          <div class="text-[12.5px] text-muted mb-2">{{ lang.t('Automatic checks (fixed rules):', 'فحوصات تلقائية (قواعد ثابتة):') }}</div>
           <div class="card card-pad mb-3 flex flex-wrap items-center gap-3">
             <label class="text-[13px] font-semibold">{{ lang.t('Monthly profit target (EGP)', 'هدف الربح الشهري (ج.م)') }}</label>
             <input class="input" style="width: 160px" type="number" min="0" [value]="target()" (change)="saveTarget($any($event.target).value)" />
@@ -89,30 +133,44 @@ interface Chat {
           </div>
         }
         @case ('assistant') {
-          <div class="card card-pad mb-3 text-[13px]" style="border-inline-start: 4px solid var(--primary)">
-            <b>{{ lang.t('Local rule-based assistant.', 'مساعد محلي قائم على قواعد.') }}</b>
-            {{ lang.t('It is not a conversational AI. It recognises the questions below, calculates from your records and shows its steps. An external AI can be added later.', 'ليس ذكاءً اصطناعيًا محادثيًا. يتعرف على الأسئلة أدناه ويحسب من سجلاتك ويعرض الخطوات. يمكن إضافة ذكاء اصطناعي خارجي لاحقًا.') }}
-          </div>
           <div class="flex flex-wrap gap-2 mb-3">
             @for (q of suggestions; track $index) {
-              <button class="btn btn-sm" type="button" (click)="ask(lang.l(q))">{{ lang.l(q) }}</button>
+              <button class="btn btn-sm" type="button" (click)="ask(lang.l(q))" [disabled]="asking()">{{ lang.l(q) }}</button>
             }
           </div>
           <div class="flex gap-2 mb-3">
-            <input class="input" [placeholder]="lang.t('Ask a financial question…', 'اسأل سؤالًا ماليًا…')" [value]="question()" (input)="question.set($any($event.target).value)" (keydown.enter)="ask(question())" />
-            <button class="btn btn-primary" type="button" (click)="ask(question())"><app-icon name="spark" [size]="15" /> {{ lang.t('Ask', 'اسأل') }}</button>
+            <input class="input" [placeholder]="lang.t('Ask anything about your finances… e.g. can I hire a designer for 9,000/month?', 'اسأل أي حاجة عن فلوسك… مثلًا: أقدر أعيّن ديزاينر بـ 9 آلاف في الشهر؟')" [value]="question()" (input)="question.set($any($event.target).value)" (keydown.enter)="ask(question())" [disabled]="asking()" />
+            <button class="btn btn-primary" type="button" (click)="ask(question())" [disabled]="asking() || !question().trim()">
+              <app-icon name="spark" [size]="15" /> {{ asking() ? lang.t('Thinking…', 'بيفكر…') : lang.t('Ask', 'اسأل') }}
+            </button>
           </div>
           <div class="flex flex-col gap-3">
             @for (c of chat(); track $index) {
               <div class="card card-pad">
-                <div class="text-[12.5px] text-muted mb-1">{{ lang.t('You asked:', 'سؤالك:') }} {{ c.q }}</div>
-                <div class="font-semibold">{{ lang.l(c.a.text) }}</div>
-                @if (c.a.rows.length) {
-                  <div class="mt-2 p-2.5 rounded-lg text-[12.5px]" style="background: var(--surface-2)">
-                    @for (r of c.a.rows; track $index) {<div class="flex justify-between gap-3"><span>{{ lang.l(r.label) }}</span><b>{{ lang.l(r.value) }}</b></div>}
-                  </div>
+                <div class="text-[12.5px] text-muted mb-1.5">{{ lang.t('You asked:', 'سؤالك:') }} {{ c.q }}</div>
+                @if (c.ai; as a) {
+                  <div class="text-[14px]" style="white-space: pre-line; line-height: 1.7">{{ a.answer }}</div>
+                  @if (a.figures.length) {
+                    <div class="mt-2 p-2.5 rounded-lg text-[12.5px]" style="background: var(--surface-2)">
+                      @for (f of a.figures; track $index) {<div class="flex justify-between gap-3"><span>{{ f.label }}</span><b>{{ f.value }}</b></div>}
+                    </div>
+                  }
+                  @if (a.followUps.length) {
+                    <div class="flex flex-wrap gap-1.5 mt-2">
+                      @for (f of a.followUps; track $index) {
+                        <button class="btn btn-sm btn-ghost" type="button" (click)="ask(f)" [disabled]="asking()">↳ {{ f }}</button>
+                      }
+                    </div>
+                  }
+                } @else if (c.a; as a) {
+                  <div class="text-[12px] text-muted mb-1">{{ lang.t('AI unavailable — local calculation:', 'الـ AI مش متاح — حساب محلي:') }}</div>
+                  <div class="font-semibold">{{ lang.l(a.text) }}</div>
+                  @if (a.rows.length) {
+                    <div class="mt-2 p-2.5 rounded-lg text-[12.5px]" style="background: var(--surface-2)">
+                      @for (r of a.rows; track $index) {<div class="flex justify-between gap-3"><span>{{ lang.l(r.label) }}</span><b>{{ lang.l(r.value) }}</b></div>}
+                    </div>
+                  }
                 }
-                @for (k of c.a.calc; track $index) {<div class="text-[12px] text-muted mt-1.5">ƒ {{ lang.l(k) }}</div>}
               </div>
             }
           </div>
@@ -164,6 +222,11 @@ export class IntelligencePage implements OnInit {
   protected readonly lang = inject(LanguageService);
   private readonly data = inject(DataService);
   private readonly settings = inject(SettingsService);
+  private readonly financeAi = inject(FinanceAiService);
+  private readonly toast = inject(ToastService);
+  protected readonly recs = signal<AiRecommendations | null>(null);
+  protected readonly recsLoading = signal(false);
+  protected readonly asking = signal(false);
 
   protected readonly suggestions = SUGGESTED_QUESTIONS;
   protected readonly scenarios: { id: ScenarioType; en: string; ar: string }[] = [
@@ -249,12 +312,36 @@ export class IntelligencePage implements OnInit {
     return optionLabel(SERVICE_TYPES, id, this.lang.lang());
   }
 
-  protected ask(q: string): void {
+  protected async ask(q: string): Promise<void> {
     const text = q.trim();
     const s = this.snap();
-    if (!text || !s) return;
-    this.chat.update((c) => [{ q: text, a: answerQuestion(text, s, this.target()) }, ...c]);
+    if (!text || !s || this.asking()) return;
+    this.asking.set(true);
     this.question.set('');
+    try {
+      const history = this.chat()
+        .filter((c) => c.ai)
+        .map((c) => ({ q: c.q, a: c.ai! }));
+      const ai = await this.financeAi.ask(text, history);
+      this.chat.update((c) => [{ q: text, ai }, ...c]);
+    } catch (e) {
+      this.toast.error(aiErrorMessage(e, (en, ar) => this.lang.t(en, ar)));
+      // لو الـ AI مش متاح (الحد خلص مثلًا) نرد بالحساب المحلي عشان مايقفش
+      this.chat.update((c) => [{ q: text, a: answerQuestion(text, s, this.target()) }, ...c]);
+    } finally {
+      this.asking.set(false);
+    }
+  }
+
+  protected async loadRecs(): Promise<void> {
+    this.recsLoading.set(true);
+    try {
+      this.recs.set(await this.financeAi.recommendations());
+    } catch (e) {
+      this.toast.error(aiErrorMessage(e, (en, ar) => this.lang.t(en, ar)));
+    } finally {
+      this.recsLoading.set(false);
+    }
   }
 
   protected setScenario(id: string): void {

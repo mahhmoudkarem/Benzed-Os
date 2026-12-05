@@ -79,6 +79,9 @@ interface NavGroup {
           <button class="icon-btn lg:hidden" type="button" (click)="menuOpen.set(true)" aria-label="Menu"><app-icon name="menu" /></button>
           <app-breadcrumb />
           <div class="flex-1"></div>
+          <a class="btn btn-sm btn-primary" routerLink="/assistant" [title]="lang.t('AI assistant', 'المساعد الذكي')">
+            <app-icon name="spark" [size]="15" /><span class="hidden sm:inline">{{ lang.t('Assistant', 'المساعد') }}</span>
+          </a>
           <button class="icon-btn" type="button" (click)="sync.syncNow()" [title]="lang.t('Sync now', 'زامن دلوقتي') + ' · ' + syncLabel()">
             <span [class.animate-spin]="sync.status() === 'syncing'" class="inline-flex"><app-icon name="refresh" /></span>
             <span class="absolute top-1 end-1 w-2 h-2 rounded-full" [style.background]="syncColor()"></span>
@@ -141,7 +144,10 @@ export class AppLayout implements OnInit {
   protected readonly menuOpen = signal(false);
 
   protected readonly groups: NavGroup[] = [
-    { en: 'Overview', ar: 'نظرة عامة', items: [{ path: '/dashboard', icon: 'home', en: 'Dashboard', ar: 'لوحة التحكم' }] },
+    { en: 'Overview', ar: 'نظرة عامة', items: [
+        { path: '/dashboard', icon: 'home', en: 'Dashboard', ar: 'لوحة التحكم' },
+        { path: '/assistant', icon: 'spark', en: 'AI Assistant', ar: 'المساعد الذكي' },
+      ] },
     {
       en: 'Operations',
       ar: 'التشغيل',

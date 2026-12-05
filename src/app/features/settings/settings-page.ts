@@ -8,6 +8,7 @@ import { ConfirmService } from '../../core/services/confirm.service';
 import { ToastService } from '../../core/services/toast.service';
 import { APP_CONFIG } from '../../core/config/app-config';
 import { PageHeader } from '../../shared/components/page-header';
+import { GeminiClient, aiErrorMessage } from '../../core/ai/gemini.client';
 
 @Component({
   selector: 'app-settings-page',
@@ -31,7 +32,19 @@ import { PageHeader } from '../../shared/components/page-header';
         <div class="flex justify-between"><span class="text-muted">{{ lang.t('Currency', 'العملة') }}</span><b>{{ cfg.currency }}</b></div>
         <div class="flex justify-between"><span class="text-muted">{{ lang.t('Timezone', 'المنطقة الزمنية') }}</span><b>{{ cfg.timezone }}</b></div>
         <div class="flex justify-between"><span class="text-muted">{{ lang.t('Database', 'قاعدة البيانات') }}</span><b>IndexedDB (Dexie) v{{ cfg.dbVersion }}</b></div>
-        <div class="text-muted text-[12px] mt-2">{{ lang.t('Single-device app: no login, no server, no sync. Data belongs to this browser and site address.', 'تطبيق لجهاز واحد: بلا تسجيل دخول ولا خادم ولا مزامنة. البيانات تخص هذا المتصفح وعنوان الموقع.') }}</div>
+        <div class="text-muted text-[12px] mt-2">{{ lang.t('Data is stored on this device and synced to the cloud (Supabase) for your other devices.', 'البيانات محفوظة على الجهاز ومتزامنة مع السحابة (Supabase) عشان تظهر على أجهزتك التانية.') }}</div>
+      </div>
+      <div class="card card-pad flex flex-col gap-3 lg:col-span-2">
+        <div class="card-title">✨ {{ lang.t('AI assistant (Gemini)', 'المساعد الذكي (Gemini)') }}</div>
+        <p class="m-0 text-muted text-[13px]">
+          {{ lang.t('The Gemini key lives in Vercel → Settings → Environment Variables (GEMINI_API_KEY). It never reaches the browser.', 'مفتاح Gemini متخزن في Vercel ← Settings ← Environment Variables باسم GEMINI_API_KEY، ومابيوصلش للمتصفح خالص.') }}
+        </p>
+        <div class="flex gap-2 flex-wrap items-center">
+          <button class="btn" type="button" (click)="testAi()" [disabled]="aiBusy()">{{ aiBusy() ? lang.t('Testing…', 'بيجرّب…') : lang.t('Test connection', 'جرّب الاتصال') }}</button>
+          @if (aiStatus()) {
+            <span class="text-[13px]">{{ aiStatus() }}</span>
+          }
+        </div>
       </div>
       <div class="card card-pad lg:col-span-2" style="border-color: var(--danger)">
         <div class="card-title" style="color: var(--danger)">{{ lang.t('Danger zone', 'منطقة الخطر') }}</div>
@@ -54,6 +67,22 @@ export class SettingsPage {
   private readonly router = inject(Router);
   protected readonly cfg = APP_CONFIG;
   protected readonly company = signal(this.settings.setup().companyName);
+  private readonly gemini = inject(GeminiClient);
+  protected readonly aiBusy = signal(false);
+  protected readonly aiStatus = signal('');
+
+  protected async testAi(): Promise<void> {
+    this.aiBusy.set(true);
+    this.aiStatus.set('');
+    try {
+      const model = await this.gemini.test();
+      this.aiStatus.set('✓ ' + this.lang.t('Connected', 'شغال') + (model ? ' · ' + model : ''));
+    } catch (e: any) {
+      this.aiStatus.set('✗ ' + aiErrorMessage(e, (en, ar) => this.lang.t(en, ar)));
+    } finally {
+      this.aiBusy.set(false);
+    }
+  }
 
   protected setTheme(t: 'light' | 'dark'): void {
     if (this.theme.theme() !== t) this.theme.toggle();

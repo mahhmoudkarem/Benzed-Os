@@ -22,6 +22,7 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       { path: 'dashboard', data: t('Dashboard', 'لوحة التحكم'), loadComponent: () => import('./features/dashboard/dashboard').then((m) => m.Dashboard) },
+      { path: 'assistant', data: t('AI assistant', 'المساعد الذكي'), loadComponent: () => import('./features/assistant/assistant-page').then((m) => m.AssistantPage) },
       { path: 'clients', data: t('Clients', 'العملاء'), loadComponent: () => import('./features/clients/clients-page').then((m) => m.ClientsPage) },
       { path: 'clients/:id', data: t('Client details', 'تفاصيل العميل'), loadComponent: () => import('./features/clients/client-details').then((m) => m.ClientDetails) },
       { path: 'team', data: t('Team', 'الفريق'), loadComponent: () => import('./features/team/team-page').then((m) => m.TeamPage) },
