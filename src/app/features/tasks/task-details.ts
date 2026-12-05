@@ -14,6 +14,7 @@ import { Badge } from '../../shared/components/badge';
 import { Icon } from '../../shared/components/icon';
 import { EmptyState, Loading } from '../../shared/components/state-views';
 import { PageHeader } from '../../shared/components/page-header';
+import { TaskWhatsappService } from './task-whatsapp.service';
 
 @Component({
   selector: 'app-task-details',
@@ -25,6 +26,9 @@ import { PageHeader } from '../../shared/components/page-header';
       <div class="card"><app-empty-state icon="tasks" [title]="lang.t('Task not found', 'المهمة غير موجودة')"><a routerLink="/tasks" class="btn">{{ lang.t('Back to tasks', 'العودة للمهام') }}</a></app-empty-state></div>
     } @else if (task(); as t) {
       <app-page-header [title]="t.title" [subtitle]="(clientName() || '') + (projectName() ? ' · ' + projectName() : '')">
+        @if (t.assigneeId) {
+          <button class="btn" type="button" style="color: #16a34a" (click)="wa.send(t)"><app-icon name="whatsapp" [size]="15" /> {{ lang.t('Send on WhatsApp', 'ابعت على واتساب') }}</button>
+        }
         <button class="btn" type="button" (click)="editing.set(true)"><app-icon name="edit" [size]="15" /> {{ lang.t('Edit', 'تعديل') }}</button>
         <button class="btn btn-danger" type="button" (click)="remove()"><app-icon name="trash" [size]="15" /> {{ lang.t('Delete', 'حذف') }}</button>
       </app-page-header>
@@ -102,6 +106,7 @@ export class TaskDetails implements OnInit {
   private readonly router = inject(Router);
   private readonly repos = inject(Repositories);
   private readonly svc = inject(TaskService);
+  protected readonly wa = inject(TaskWhatsappService);
   private readonly toast = inject(ToastService);
   private readonly confirm = inject(ConfirmService);
 

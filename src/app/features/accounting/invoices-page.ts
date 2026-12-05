@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { LanguageService } from '../../core/services/LanguageService/language-service';
 import { DataService } from '../../core/services/data.service';
@@ -33,7 +34,7 @@ type StatusKey = 'draft' | 'issued' | 'partial' | 'paid' | 'overdue' | 'cancelle
 
 @Component({
   selector: 'app-invoices-page',
-  imports: [PageHeader, Modal, Badge, Icon, EmptyState, ErrorState, Loading],
+  imports: [PageHeader, Modal, Badge, Icon, EmptyState, ErrorState, Loading, RouterLink],
   template: `
     @if (!embedded()) {
       <app-page-header [title]="lang.t('Invoices', 'الفواتير')" [subtitle]="lang.t('Outstanding invoices are receivables — they are not cash until a payment is recorded.', 'الفواتير المستحقة هي مديونيات — لا تُعد نقدية إلا بعد تسجيل دفعة.')">
@@ -77,6 +78,9 @@ type StatusKey = 'draft' | 'issued' | 'partial' | 'paid' | 'overdue' | 'cancelle
                   <td>
                     <div class="flex justify-end gap-0.5">
                       <button class="icon-btn" type="button" [title]="lang.t('View', 'عرض')" (click)="viewing.set(i)"><app-icon name="eye" [size]="16" /></button>
+                      @if (i.status !== 'draft') {
+                        <a class="icon-btn" [routerLink]="['/print/invoice', i.id]" [title]="lang.t('PDF / Print / WhatsApp', 'PDF / طباعة / واتساب')"><app-icon name="printer" [size]="16" /></a>
+                      }
                       @if (i.status === 'draft') {
                         <button class="icon-btn" type="button" [title]="lang.t('Edit', 'تعديل')" (click)="openEdit(i)"><app-icon name="edit" [size]="16" /></button>
                         <button class="btn btn-sm" type="button" (click)="issue(i)">{{ lang.t('Issue', 'إصدار') }}</button>
@@ -177,6 +181,11 @@ type StatusKey = 'draft' | 'issued' | 'partial' | 'paid' | 'overdue' | 'cancelle
 
     @if (viewing(); as v) {
       <app-modal [title]="v.number" [wide]="true" (closed)="viewing.set(null)">
+        @if (v.status !== 'draft') {
+          <div class="flex justify-end mb-2">
+            <a class="btn btn-sm btn-primary" [routerLink]="['/print/invoice', v.id]"><app-icon name="printer" [size]="14" /> {{ lang.t('PDF / Send to client', 'PDF / ابعت للعميل') }}</a>
+          </div>
+        }
         <div class="text-[13px] mb-3 flex flex-wrap gap-x-6 gap-y-1">
           <span>{{ lang.t('Client: ', 'العميل: ') }}<b>{{ clientName(v.clientId) }}</b></span>
           <span>{{ lang.t('Issued: ', 'الإصدار: ') }}<b>{{ lang.date(v.issueDate) }}</b></span>

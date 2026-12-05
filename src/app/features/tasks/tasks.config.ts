@@ -1,4 +1,5 @@
 import { inject } from '@angular/core';
+import { TaskWhatsappService } from './task-whatsapp.service';
 import { EntityConfig } from '../../shared/entity/entity.types';
 import { PRIORITY, TASK_STATUS } from '../../core/constants/options';
 import { L_CLIENT, L_EMPLOYEE, L_PROJECT } from '../../core/constants/lookups';
@@ -7,6 +8,7 @@ import { cairoDate } from '../../core/utils/date';
 
 export function taskConfig(): EntityConfig {
   const svc = inject(TaskService);
+  const wa = inject(TaskWhatsappService);
   return {
     table: 'tasks',
     title: { en: 'Tasks', ar: 'المهام' },
@@ -52,5 +54,13 @@ export function taskConfig(): EntityConfig {
     validate: (v) => (v['dueDate'] && v['startDate'] && v['dueDate'] < v['startDate'] ? { dueDate: { en: 'Due date cannot be before the start date', ar: 'تاريخ الاستحقاق لا يمكن أن يسبق البداية' } } : null),
     persist: (value, existing) => svc.save(value, existing),
     remove: (row) => svc.deleteTask(row.id),
+    rowActions: [
+      {
+        icon: 'whatsapp',
+        label: { en: 'Send to assignee on WhatsApp', ar: 'ابعتها للموظف على واتساب' },
+        show: (r) => !!r.assigneeId,
+        run: (r) => wa.send(r),
+      },
+    ],
   };
 }

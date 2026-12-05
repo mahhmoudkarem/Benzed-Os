@@ -1,130 +1,173 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { LanguageService } from '../../core/services/LanguageService/language-service';
 import { ToastService } from '../../core/services/toast.service';
 import { DbService } from '../../core/services/db.service';
+import { ConfirmService } from '../../core/services/confirm.service';
 import { AiService } from '../../core/ai/ai.service';
-import { AiAttachment } from '../../core/ai/ai.types';
+import { AiAttachment, AiPlan, ChatMsg } from '../../core/ai/ai.types';
 import { aiErrorMessage } from '../../core/ai/gemini.client';
 import { VoiceRecorder, fileToAttachments, recordingToAttachment } from '../../core/ai/media';
-import { PageHeader } from '../../shared/components/page-header';
 import { Icon } from '../../shared/components/icon';
 import { ActionCard, Opt } from './action-card';
 
+/**
+ * شات المساعد: بتبعت نص / فويس / صور / شات واتساب
+ * والمساعد يرد باختصار: يسأل لو فيه حاجة ناقصة، يقترح، ويجهّز الـ actions تراجعها وتأكدها.
+ */
 @Component({
   selector: 'app-assistant-page',
-  imports: [PageHeader, Icon, ActionCard],
+  imports: [Icon, ActionCard],
+  styles: [
+    `
+      :host { display: flex; flex-direction: column; min-height: calc(100dvh - 4rem - 3rem); }
+      .bubble { max-width: 92%; border-radius: 14px; padding: 10px 12px; font-size: 14px; line-height: 1.65; white-space: pre-line; }
+      .me { align-self: flex-end; background: var(--primary); color: #fff; border-end-end-radius: 4px; }
+      .bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); border-end-start-radius: 4px; }
+      .chip { border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; background: var(--surface-2); text-align: start; }
+      .composer { position: sticky; bottom: 0; background: var(--bg); padding-top: 8px; }
+    `,
+  ],
   template: `
-    <app-page-header
-      [title]="lang.t('AI assistant', 'المساعد الذكي')"
-      [subtitle]="lang.t('Talk, type, paste a WhatsApp chat or attach screenshots. Review everything before it is saved.', 'اتكلم أو اكتب أو الصق شات واتساب أو ارفع صور. هتراجع كل حاجة قبل ما تتحفظ.')"
-    />
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <div>
+        <div class="font-bold text-lg">✨ {{ lang.t('AI assistant', 'المساعد الذكي') }}</div>
+        <div class="text-[12px] text-muted">{{ lang.t('Tell it what happened — it asks, suggests, and prepares the data for you to confirm.', 'قوله اللي حصل — يسألك ويقترح ويجهّز الداتا وإنت تأكد.') }}</div>
+      </div>
+      @if (ai.messages().length) {
+        <button class="btn btn-sm btn-ghost" type="button" (click)="newChat()" [disabled]="busy()">{{ lang.t('New chat', 'شات جديد') }}</button>
+      }
+    </div>
 
-    <!-- المدخلات -->
-    <div class="card card-pad flex flex-col gap-3">
-      <textarea
-        class="textarea"
-        rows="5"
-        [placeholder]="placeholder()"
-        [value]="ai.text()"
-        (input)="ai.text.set($any($event.target).value)"
-        (paste)="onPaste($event)"
-      ></textarea>
+    <!-- الرسايل -->
+    <div class="flex flex-col gap-2.5 flex-1">
+      @if (!ai.messages().length) {
+        <div class="text-[13px] text-muted mb-1">{{ lang.t('Try:', 'جرّب:') }}</div>
+        @for (ex of examples(); track $index) {
+          <button class="chip" type="button" (click)="useExample(ex)">{{ ex }}</button>
+        }
+      }
 
+      @for (m of ai.messages(); track m.id) {
+        @if (m.role === 'user') {
+          <div class="bubble me">
+            @if (m.text) {
+              {{ m.text }}
+            }
+            @if (m.files?.length) {
+              <div class="text-[12px] mt-1" style="opacity: 0.85">
+                @for (f of m.files; track $index) {
+                  <span>{{ icon(f.kind) }} {{ f.name }}&nbsp;&nbsp;</span>
+                }
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="bubble bot" [style.opacity]="m.plan?.superseded ? 0.6 : 1">
+            @if (m.text) {
+              <div>{{ m.text }}</div>
+            }
+            @if (m.plan; as p) {
+              @if (p.questions.length && !p.superseded && !p.saved) {
+                <div class="mt-2 flex flex-col gap-1">
+                  @for (q of p.questions; track $index) {
+                    <div class="text-[13.5px]">❓ {{ q }}</div>
+                  }
+                </div>
+              }
+              @if (p.suggestions?.length && !p.superseded) {
+                <div class="mt-2 flex flex-col gap-1">
+                  @for (sg of p.suggestions; track $index) {
+                    <div class="text-[13px]">💡 {{ sg }}</div>
+                  }
+                </div>
+              }
+              @if (p.actions.length) {
+                <div class="flex flex-col gap-2 mt-2.5" style="white-space: normal">
+                  @for (a of p.actions; track $index) {
+                    <app-action-card [action]="a" [lookups]="lookups()" [version]="version()" [readonly]="!!p.superseded || !!p.saved" (changed)="onChanged()" />
+                  }
+                </div>
+                @if (p.saved) {
+                  <div class="mt-2 text-[13px]" style="color: #16a34a">✓ {{ lang.t('Saved', 'اتحفظ') }}</div>
+                } @else if (p.superseded) {
+                  <div class="mt-2 text-[12px] text-muted">{{ lang.t('Replaced by the updated version below.', 'اتعدّلت في رد تحت.') }}</div>
+                } @else {
+                  <div class="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
+                    <span class="text-[12px] text-muted">{{ selected(p) }} {{ lang.t('selected', 'متختار') }}</span>
+                    <button class="btn btn-primary btn-sm" type="button" (click)="save(p)" [disabled]="busy() || !selected(p)">
+                      <app-icon name="check" [size]="14" /> {{ saving() ? lang.t('Saving…', 'بيحفظ…') : lang.t('Confirm & save', 'تأكيد وحفظ') }}
+                    </button>
+                  </div>
+                }
+              }
+            }
+          </div>
+        }
+      }
+
+      @if (sending()) {
+        <div class="bubble bot text-muted">{{ thinkingText() }}</div>
+      }
+      <div #bottom></div>
+    </div>
+
+    <!-- الكتابة -->
+    <div class="composer">
       @if (ai.attachments().length) {
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-1.5 mb-2">
           @for (f of ai.attachments(); track $index) {
-            <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12.5px]" style="background: var(--surface-2)">
+            <div class="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[12px]" style="background: var(--surface-2)">
               @if (f.kind === 'image' && f.previewUrl) {
-                <img [src]="f.previewUrl" alt="" style="width: 28px; height: 28px; object-fit: cover; border-radius: 6px" />
+                <img [src]="f.previewUrl" alt="" style="width: 24px; height: 24px; object-fit: cover; border-radius: 5px" />
               } @else {
-                <span>{{ f.kind === 'audio' ? '🎙' : f.kind === 'pdf' ? '📄' : '💬' }}</span>
+                <span>{{ icon(f.kind) }}</span>
               }
-              <span class="truncate" style="max-width: 180px">{{ f.name }}</span>
+              <span class="truncate" style="max-width: 140px">{{ f.name }}</span>
               @if (f.kind === 'audio' && f.previewUrl) {
-                <audio [src]="f.previewUrl" controls style="height: 28px; max-width: 160px"></audio>
+                <audio [src]="f.previewUrl" controls style="height: 26px; max-width: 150px"></audio>
               }
-              <button class="icon-btn" style="width: 24px; height: 24px" type="button" (click)="removeAttachment($index)"><app-icon name="x" [size]="13" /></button>
+              <button class="icon-btn" style="width: 22px; height: 22px" type="button" (click)="removeAttachment($index)"><app-icon name="x" [size]="12" /></button>
             </div>
           }
         </div>
       }
-
-      <div class="flex flex-wrap items-center gap-2">
-        <button class="btn" [class.btn-danger]="recording()" type="button" (click)="toggleRecord()" [disabled]="busy()">
-          @if (recording()) {
-            ⏹ {{ lang.t('Stop', 'وقّف') }} {{ timer() }}
-          } @else {
-            🎙 {{ lang.t('Record voice', 'سجّل صوت') }}
-          }
-        </button>
-        <button class="btn" type="button" (click)="fileInput.click()" [disabled]="busy()">
-          <app-icon name="upload" [size]="15" /> {{ lang.t('Attach', 'ارفع ملف') }}
-        </button>
+      <div class="card p-2 flex items-end gap-1.5">
+        <button class="icon-btn" type="button" (click)="fileInput.click()" [disabled]="busy() || recording()" [title]="lang.t('Attach', 'ارفع ملف')"><app-icon name="upload" /></button>
         <input #fileInput type="file" multiple hidden accept="image/*,application/pdf,.txt,.zip,audio/*" (change)="onFiles($any($event.target))" />
-        <div class="flex-1"></div>
-        @if (ai.text() || ai.attachments().length || ai.plan()) {
-          <button class="btn btn-ghost" type="button" (click)="clear()" [disabled]="busy()">{{ lang.t('Clear', 'مسح') }}</button>
+        <textarea
+          #box
+          class="textarea flex-1"
+          rows="1"
+          style="min-height: 40px; max-height: 140px; resize: none; border: 0; background: transparent"
+          [placeholder]="recording() ? lang.t('Recording…', 'بيسجّل…') : lang.t('Write a message…', 'اكتب رسالة…')"
+          [value]="ai.text()"
+          (input)="onType($any($event.target))"
+          (paste)="onPaste($event)"
+          (keydown.enter)="onEnter($any($event))"
+        ></textarea>
+        @if (canSend() && !recording()) {
+          <button class="btn btn-primary" style="height: 40px" type="button" (click)="send()" [disabled]="busy()"><app-icon name="spark" [size]="15" /></button>
+        } @else {
+          <button class="btn" [class.btn-danger]="recording()" style="height: 40px; min-width: 40px" type="button" (click)="toggleRecord()" [disabled]="busy()">
+            {{ recording() ? '⏹ ' + timer() : '🎙' }}
+          </button>
         }
-        <button class="btn btn-primary" type="button" (click)="analyze()" [disabled]="busy() || recording() || (!ai.text().trim() && !ai.attachments().length)">
-          <app-icon name="spark" [size]="15" /> {{ analyzing() ? lang.t('Analyzing…', 'بيحلّل…') : lang.t('Analyze', 'حلّل') }}
-        </button>
-      </div>
-      <div class="text-[12px] text-muted">
-        {{ lang.t('WhatsApp: open the chat → ⋮ → More → Export chat → Without media, then attach the .txt (or .zip on iPhone).', 'واتساب: افتح الشات ← ⋮ ← المزيد ← تصدير الدردشة ← بدون وسائط، وارفع ملف الـ .txt (أو الـ .zip من الآيفون).') }}
       </div>
     </div>
-
-    <!-- الخطة -->
-    @if (ai.plan(); as plan) {
-      <div class="card card-pad mt-3">
-        <div class="card-title">{{ lang.t('What I understood', 'اللي فهمته') }}</div>
-        <p class="m-0 text-[14px]" style="white-space: pre-line">{{ plan.summary || '—' }}</p>
-        @if (plan.questions.length) {
-          <div class="mt-3 p-2.5 rounded-lg text-[13px]" style="background: var(--surface-2)">
-            <div class="font-semibold mb-1">❓ {{ lang.t('Missing / unclear', 'محتاج توضيح') }}</div>
-            @for (q of plan.questions; track $index) {
-              <div>• {{ q }}</div>
-            }
-            <div class="text-muted text-[12px] mt-1">{{ lang.t('Add the answer to the text above and analyze again, or edit the actions below.', 'ضيف الإجابة في النص فوق وحلّل تاني، أو عدّل في الـ actions تحت.') }}</div>
-          </div>
-        }
-      </div>
-
-      @if (plan.actions.length) {
-        <div class="flex flex-col gap-3 mt-3">
-          @for (a of plan.actions; track $index) {
-            <app-action-card [action]="a" [lookups]="lookups()" [version]="version()" (changed)="touch()" />
-          }
-        </div>
-
-        @if (!allDone()) {
-          <div class="card card-pad mt-3 flex items-center justify-between gap-3 flex-wrap" style="position: sticky; bottom: 8px; z-index: 5">
-            <span class="text-[13px] text-muted">
-              {{ selectedCount() }} {{ lang.t('selected · everything is saved together or nothing is saved', 'متختار · كله بيتحفظ مع بعض أو مفيش حاجة بتتحفظ') }}
-            </span>
-            <button class="btn btn-primary" type="button" (click)="execute()" [disabled]="busy() || !selectedCount()">
-              <app-icon name="check" [size]="15" /> {{ executing() ? lang.t('Saving…', 'بيحفظ…') : lang.t('Confirm & save', 'تأكيد وحفظ') }}
-            </button>
-          </div>
-        } @else {
-          <div class="card card-pad mt-3 flex items-center justify-between gap-3 flex-wrap">
-            <span class="text-[13px]" style="color: #16a34a">✓ {{ lang.t('All saved.', 'كله اتحفظ.') }}</span>
-            <button class="btn btn-primary" type="button" (click)="clear()">{{ lang.t('New entry', 'إدخال جديد') }}</button>
-          </div>
-        }
-      }
-    }
   `,
 })
-export class AssistantPage implements OnInit, OnDestroy {
+export class AssistantPage implements OnInit, AfterViewInit, OnDestroy {
   protected readonly lang = inject(LanguageService);
   protected readonly ai = inject(AiService);
   private readonly toast = inject(ToastService);
+  private readonly confirm = inject(ConfirmService);
   private readonly db = inject(DbService).db;
+  private readonly bottom = viewChild<ElementRef<HTMLElement>>('bottom');
+  private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
 
-  protected readonly analyzing = signal(false);
-  protected readonly executing = signal(false);
-  protected readonly busy = computed(() => this.analyzing() || this.executing());
+  protected readonly sending = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly busy = computed(() => this.sending() || this.saving());
   protected readonly recording = signal(false);
   protected readonly seconds = signal(0);
   protected readonly timer = computed(() => {
@@ -133,41 +176,81 @@ export class AssistantPage implements OnInit, OnDestroy {
   });
   protected readonly version = signal(0);
   protected readonly lookups = signal<Record<string, Opt[]>>({});
-
-  protected readonly selectedCount = computed(() => {
-    this.version();
-    return (this.ai.plan()?.actions || []).filter((a) => a.include && a.status !== 'done').length;
-  });
-  protected readonly allDone = computed(() => {
-    this.version();
-    const acts = (this.ai.plan()?.actions || []).filter((a) => a.include);
-    return acts.length > 0 && acts.every((a) => a.status === 'done');
-  });
+  protected readonly canSend = computed(() => !!this.ai.text().trim() || this.ai.attachments().length > 0);
+  protected readonly thinkingText = signal('');
 
   private recorder = new VoiceRecorder();
   private tick: any;
+  private thinkTimer: any;
   private abort: AbortController | null = null;
 
-  protected placeholder(): string {
-    return this.lang.t(
-      'e.g. "Signed with Nour Cafe today for 12,000 EGP a month: 12 designs + 8 reels, social media team. First month paid by InstaPay."',
-      'مثال: "اتعاقدت النهاردة مع نور كافيه بـ 12 ألف في الشهر: 12 تصميم و8 ريلز، تبع قسم السوشيال. دفعوا أول شهر إنستاباي."',
-    );
+  protected examples(): string[] {
+    return this.lang.isArabic()
+      ? ['اتعاقدت النهاردة مع نور كافيه بـ 12 ألف في الشهر: 12 تصميم و8 ريلز. دفعوا أول شهر إنستاباي', 'دفعت اشتراك Canva بـ 500 جنيه', 'مين العملاء اللي عليهم فلوس؟']
+      : ['Signed Nour Cafe today for 12,000/month: 12 designs + 8 reels. First month paid by InstaPay', 'Paid 500 EGP for Canva', 'Which clients owe me money?'];
   }
 
   async ngOnInit(): Promise<void> {
-    if (this.ai.plan()) await this.loadLookups();
+    await this.loadLookups();
+  }
+
+  ngAfterViewInit(): void {
+    this.scrollDown();
   }
 
   ngOnDestroy(): void {
     this.recorder.cancel();
     clearInterval(this.tick);
+    clearInterval(this.thinkTimer);
     this.abort?.abort();
   }
 
-  protected touch(): void {
+  protected icon(kind: AiAttachment['kind']): string {
+    return kind === 'audio' ? '🎙' : kind === 'pdf' ? '📄' : kind === 'image' ? '🖼' : '💬';
+  }
+
+  protected selected(p: AiPlan): number {
+    this.version();
+    return p.actions.filter((a) => a.include && a.status !== 'done').length;
+  }
+
+  protected onChanged(): void {
     this.version.update((v) => v + 1);
+    this.ai.touch();
     void this.loadLookups();
+  }
+
+  protected useExample(t: string): void {
+    this.ai.text.set(t);
+    this.box()?.nativeElement.focus();
+  }
+
+  protected onType(el: HTMLTextAreaElement): void {
+    this.ai.text.set(el.value);
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+  }
+
+  protected onEnter(e: KeyboardEvent): void {
+    // Enter يبعت على الكمبيوتر، Shift+Enter سطر جديد. على الموبايل Enter = سطر جديد
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (e.shiftKey || touch) return;
+    e.preventDefault();
+    if (this.canSend()) void this.send();
+  }
+
+  protected async newChat(): Promise<void> {
+    const pending = this.ai.messages().some((m) => m.plan && !m.plan.saved && !m.plan.superseded && m.plan.actions.length);
+    if (pending) {
+      const ok = await this.confirm.confirm({
+        titleEn: 'New chat',
+        titleAr: 'شات جديد',
+        messageEn: 'There are actions not saved yet. Start a new chat anyway?',
+        messageAr: 'فيه actions لسه ماتحفظتش. تبدأ شات جديد برضه؟',
+      });
+      if (!ok) return;
+    }
+    this.ai.clearChat();
   }
 
   // ── المدخلات ──
@@ -178,7 +261,12 @@ export class AssistantPage implements OnInit, OnDestroy {
       this.recording.set(false);
       try {
         const blob = await this.recorder.stop();
-        if (blob.size) this.addAttachments([await recordingToAttachment(blob)]);
+        if (blob.size) {
+          const att = await recordingToAttachment(blob);
+          this.ai.attachments.update((c) => [...c, att]);
+          // الفويس لوحده يتبعت على طول (زي واتساب)
+          if (!this.ai.text().trim() && this.ai.attachments().length === 1) await this.send();
+        }
       } catch (e: any) {
         this.toast.error(this.lang.t('Could not process the recording: ', 'مقدرناش نجهّز التسجيل: ') + (e?.message || e));
       }
@@ -188,7 +276,10 @@ export class AssistantPage implements OnInit, OnDestroy {
       await this.recorder.start();
       this.seconds.set(0);
       this.recording.set(true);
-      this.tick = setInterval(() => this.seconds.update((s) => s + 1), 1000);
+      this.tick = setInterval(() => {
+        this.seconds.update((s) => s + 1);
+        if (this.seconds() >= 90) void this.toggleRecord(); // حد Vercel ~ دقيقة ونص
+      }, 1000);
     } catch {
       this.toast.error(this.lang.t('Microphone permission denied or not available.', 'مفيش إذن للمايك أو المايك مش متاح.'));
     }
@@ -210,64 +301,69 @@ export class AssistantPage implements OnInit, OnDestroy {
   private async readFiles(files: File[]): Promise<void> {
     for (const f of files) {
       try {
-        this.addAttachments(await fileToAttachments(f));
+        const list = await fileToAttachments(f);
+        this.ai.attachments.update((c) => [...c, ...list]);
       } catch (e: any) {
         this.toast.error(String(e?.message || e));
       }
     }
   }
 
-  private addAttachments(list: AiAttachment[]): void {
-    this.ai.attachments.update((cur) => [...cur, ...list]);
-  }
-
   protected removeAttachment(i: number): void {
     this.ai.attachments.update((cur) => cur.filter((_, idx) => idx !== i));
   }
 
-  protected clear(): void {
-    this.ai.text.set('');
-    this.ai.attachments.set([]);
-    this.ai.plan.set(null);
-  }
+  // ── الإرسال والحفظ ──
 
-  // ── التحليل والتنفيذ ──
-
-  protected async analyze(): Promise<void> {
-    this.analyzing.set(true);
+  protected async send(): Promise<void> {
+    if (this.busy() || !this.canSend()) return;
+    this.sending.set(true);
+    this.startThinking();
     this.abort = new AbortController();
+    const el = this.box()?.nativeElement;
+    if (el) el.style.height = 'auto';
+    this.scrollDown();
     try {
-      await this.ai.analyze(this.abort.signal);
+      await this.ai.send(this.abort.signal);
       await this.loadLookups();
       this.version.update((v) => v + 1);
-      if (!this.ai.plan()?.actions.length) this.toast.info(this.lang.t('Nothing to save was found.', 'مالقيتش حاجة تتحفظ.'));
     } catch (e: any) {
       if (e?.name !== 'AbortError') this.toast.error(aiErrorMessage(e, (en, ar) => this.lang.t(en, ar)));
     } finally {
-      this.analyzing.set(false);
+      this.sending.set(false);
+      clearInterval(this.thinkTimer);
       this.abort = null;
+      this.scrollDown();
     }
   }
 
-  protected async execute(): Promise<void> {
-    const plan = this.ai.plan();
-    if (!plan) return;
-    this.executing.set(true);
+  protected async save(p: AiPlan): Promise<void> {
+    this.saving.set(true);
     try {
-      await this.ai.execute(plan);
-      // الصور والفويس والنص مش محتاجينهم بعد الحفظ: بنشيلهم من الذاكرة
-      this.ai.text.set('');
-      this.ai.attachments.set([]);
+      await this.ai.execute(p);
       this.toast.success(this.lang.t('Saved successfully', 'تم الحفظ بنجاح'));
+      await this.loadLookups();
     } catch (e: any) {
-      this.toast.error(this.lang.t('Nothing was saved. Fix the highlighted action: ', 'مفيش حاجة اتحفظت. صلّح الـ action المعلّم: ') + String(e?.message || e));
+      this.toast.error(this.lang.t('Nothing was saved. Fix the highlighted item: ', 'مفيش حاجة اتحفظت. صلّح العنصر المعلّم: ') + String(e?.message || e));
     } finally {
-      this.executing.set(false);
+      this.saving.set(false);
       this.version.update((v) => v + 1);
     }
   }
 
-  /** قوايم الاختيار: السجلات الموجودة + اللي هتتعمل من الخطة (@ref) */
+  private startThinking(): void {
+    const steps = this.lang.isArabic() ? ['بيقرا…', 'بيفهم…', 'بيجهّز الداتا…'] : ['Reading…', 'Understanding…', 'Preparing data…'];
+    let i = 0;
+    this.thinkingText.set(steps[0]);
+    clearInterval(this.thinkTimer);
+    this.thinkTimer = setInterval(() => this.thinkingText.set(steps[Math.min(++i, steps.length - 1)]), 2500);
+  }
+
+  private scrollDown(): void {
+    setTimeout(() => this.bottom()?.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
+  }
+
+  /** قوايم الاختيار: السجلات الموجودة + اللي هتتعمل من الخطط المفتوحة (@ref) */
   private async loadLookups(): Promise<void> {
     const [clients, employees, projects, packages, invoices, tasks, campaigns, contentItems, socialAccounts, clientPackages, workSessions] = await Promise.all([
       this.db.clients.toArray(),
@@ -298,12 +394,15 @@ export class AssistantPage implements OnInit, OnDestroy {
       clientPackages: clientPackages.map((c) => ({ value: c.id, label: (clientName.get(c.clientId) || '') + ' · ' + c.startDate })),
       workSessions: workSessions.map((w) => ({ value: w.id, label: w.date + ' · ' + w.hours + 'h' })),
     };
-    // السجلات الجديدة من الخطة نفسها
-    for (const a of this.ai.plan()?.actions || []) {
-      if (!a.ref || !a.include) continue;
-      const table = a.kind === 'invoice' ? 'invoices' : a.kind === 'create' ? a.entity : '';
-      if (!table) continue;
-      (map[table] ||= []).unshift({ value: '@' + a.ref, label: '🆕 ' + (this.ai.actionLabel(a) || (a.kind === 'invoice' ? this.lang.t('New invoice', 'فاتورة جديدة') : a.ref)) });
+    for (const m of this.ai.messages() as ChatMsg[]) {
+      const p = m.plan;
+      if (!p || p.saved || p.superseded) continue;
+      for (const a of p.actions) {
+        if (!a.ref || !a.include) continue;
+        const table = a.kind === 'invoice' ? 'invoices' : a.kind === 'create' ? a.entity : '';
+        if (!table) continue;
+        (map[table] ||= []).unshift({ value: '@' + a.ref, label: '🆕 ' + (this.ai.actionLabel(a) || (a.kind === 'invoice' ? this.lang.t('New invoice', 'فاتورة جديدة') : a.ref)) });
+      }
     }
     this.lookups.set(map);
   }

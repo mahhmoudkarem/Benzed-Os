@@ -2,6 +2,11 @@ import { Injectable, inject } from '@angular/core';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AiPart } from './ai.types';
 
+export interface ChatContent {
+  role: 'user' | 'model';
+  parts: AiPart[];
+}
+
 /** Vercel بيرفض أي طلب أكبر من ~4.5MB، فبنوقف قبلها برسالة واضحة */
 const MAX_REQUEST_BYTES = 4_200_000;
 
@@ -15,8 +20,13 @@ export class GeminiClient {
   private readonly sb = inject(SupabaseService).client;
 
   /** بيرجّع JSON (الموديل مطلوب منه يرد JSON بس) */
-  async generateJson<T>(systemPrompt: string, parts: AiPart[], signal?: AbortSignal): Promise<T> {
-    const body = await this.call({ system: systemPrompt, parts }, signal);
+  generateJson<T>(systemPrompt: string, parts: AiPart[], signal?: AbortSignal): Promise<T> {
+    return this.chatJson<T>(systemPrompt, [{ role: 'user', parts }], signal);
+  }
+
+  /** محادثة كاملة (user / model بالتبادل) والرد JSON */
+  async chatJson<T>(systemPrompt: string, contents: ChatContent[], signal?: AbortSignal): Promise<T> {
+    const body = await this.call({ system: systemPrompt, contents }, signal);
     const cand = body?.candidates?.[0];
     const text = (cand?.content?.parts || [])
       .filter((p: any) => !p.thought && typeof p.text === 'string')

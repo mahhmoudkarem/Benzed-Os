@@ -1,4 +1,7 @@
-import 'fake-indexeddb/auto';
+import { IDBKeyRange, indexedDB } from 'fake-indexeddb';
+import Dexie from 'dexie';
+Dexie.dependencies.indexedDB = indexedDB;
+Dexie.dependencies.IDBKeyRange = IDBKeyRange;
 import { describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { AiService } from './ai.service';

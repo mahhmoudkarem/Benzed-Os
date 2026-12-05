@@ -13,6 +13,7 @@ import { Breadcrumb } from '../../shared/components/breadcrumb';
 import { ToastHost } from '../../shared/components/toast-host';
 import { ConfirmDialog } from '../../shared/components/confirm-dialog';
 import { BrandLogo } from '../../shared/components/brand-logo';
+import { PersonalChat } from '../../shared/components/personal-chat';
 
 interface NavItem {
   path: string;
@@ -29,7 +30,7 @@ interface NavGroup {
 
 @Component({
   selector: 'app-layout',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, Breadcrumb, ToastHost, ConfirmDialog, BrandLogo],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, Breadcrumb, ToastHost, ConfirmDialog, BrandLogo, PersonalChat],
   template: `
     <div class="flex h-screen overflow-hidden">
       @if (menuOpen()) {
@@ -116,6 +117,7 @@ interface NavGroup {
         </main>
       </div>
     </div>
+    <app-personal-chat />
     <app-toast-host />
     <app-confirm-dialog />
   `,

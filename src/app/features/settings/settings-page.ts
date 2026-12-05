@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { LanguageService } from '../../core/services/LanguageService/language-service';
 import { ThemeService } from '../../core/services/theme.service';
@@ -8,11 +8,14 @@ import { ConfirmService } from '../../core/services/confirm.service';
 import { ToastService } from '../../core/services/toast.service';
 import { APP_CONFIG } from '../../core/config/app-config';
 import { PageHeader } from '../../shared/components/page-header';
+import { Icon } from '../../shared/components/icon';
+import { CompanyProfile, CompanyProfileService, DEFAULT_LOGO } from '../../core/services/company-profile.service';
+import { PERSONAL_KEYS } from '../../core/ai/personal-ai.service';
 import { GeminiClient, aiErrorMessage } from '../../core/ai/gemini.client';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [PageHeader],
+  imports: [PageHeader, Icon],
   template: `
     <app-page-header [title]="lang.t('Settings', 'الإعدادات')" />
     <div class="grid gap-3 grid-cols-1 lg:grid-cols-2">
@@ -46,6 +49,43 @@ import { GeminiClient, aiErrorMessage } from '../../core/ai/gemini.client';
           }
         </div>
       </div>
+      <div class="card card-pad flex flex-col gap-3">
+        <div class="card-title">🧾 {{ lang.t('Invoice details', 'بيانات الفاتورة') }}</div>
+        <div class="flex items-center gap-3">
+          <img [src]="profile().logo || defaultLogo" alt="" style="width: 56px; height: 56px; object-fit: contain; border-radius: 10px; background: #fff; padding: 4px" />
+          <div class="flex gap-2 flex-wrap">
+            <button class="btn btn-sm" type="button" (click)="logoInput.click()">{{ lang.t('Change logo', 'غيّر اللوجو') }}</button>
+            @if (profile().logo) {
+              <button class="btn btn-sm btn-ghost" type="button" (click)="setProfile('logo', '')">{{ lang.t('Default', 'الافتراضي') }}</button>
+            }
+          </div>
+          <input #logoInput type="file" accept="image/*" hidden (change)="onLogo($any($event.target))" />
+        </div>
+        <div><label class="label">{{ lang.t('Name on invoice', 'الاسم على الفاتورة') }}</label><input class="input" [value]="profile().name" (input)="setProfile('name', $any($event.target).value)" /></div>
+        <div><label class="label">{{ lang.t('Phone / WhatsApp', 'التليفون / واتساب') }}</label><input class="input" dir="ltr" [value]="profile().phone" (input)="setProfile('phone', $any($event.target).value)" /></div>
+        <div><label class="label">{{ lang.t('Address', 'العنوان') }}</label><input class="input" [value]="profile().address" (input)="setProfile('address', $any($event.target).value)" /></div>
+        <div><label class="label">{{ lang.t('Footer line (payment info / thanks)', 'سطر آخر الفاتورة (طرق الدفع / شكر)') }}</label><input class="input" [placeholder]="lang.t('e.g. InstaPay: 01xxxxxxxxx', 'مثلًا: إنستاباي 01xxxxxxxxx')" [value]="profile().footer" (input)="setProfile('footer', $any($event.target).value)" /></div>
+        <div><button class="btn btn-primary" type="button" (click)="saveProfile()">{{ lang.t('Save', 'حفظ') }}</button></div>
+      </div>
+      <div class="card card-pad flex flex-col gap-3">
+        <div class="card-title">💬 {{ lang.t('Personal assistant', 'المساعد الشخصي') }}</div>
+        <div>
+          <label class="label">{{ lang.t('About me', 'عني') }}</label>
+          <textarea class="textarea" rows="4" [placeholder]="lang.t('e.g. I don’t eat seafood, I drink coffee without sugar, I go to the gym at night…', 'مثلًا: مش باكل سي فود، بشرب القهوة من غير سكر، بروح الجيم بالليل…')" [value]="about()" (input)="about.set($any($event.target).value)"></textarea>
+        </div>
+        <div><button class="btn btn-primary" type="button" (click)="saveAbout()">{{ lang.t('Save', 'حفظ') }}</button></div>
+        <div>
+          <div class="label">{{ lang.t('What it learned from the chat', 'اللي اتعلمه من الشات') }}</div>
+          @for (m of memory(); track $index) {
+            <div class="flex items-center justify-between gap-2 text-[13px] py-1 border-b border-line">
+              <span>{{ m }}</span>
+              <button class="icon-btn" style="width: 26px; height: 26px" type="button" (click)="forget($index)"><app-icon name="x" [size]="13" /></button>
+            </div>
+          } @empty {
+            <div class="text-[12.5px] text-muted">{{ lang.t('Nothing yet.', 'لسه مفيش.') }}</div>
+          }
+        </div>
+      </div>
       <div class="card card-pad lg:col-span-2" style="border-color: var(--danger)">
         <div class="card-title" style="color: var(--danger)">{{ lang.t('Danger zone', 'منطقة الخطر') }}</div>
         <p class="text-muted text-[13px]">{{ lang.t('Erase ALL data on this device (clients, accounting, reports…) and return to first-time setup. Download a backup first.', 'مسح كل البيانات على هذا الجهاز (العملاء والمحاسبة والتقارير…) والعودة للإعداد الأولي. حمّل نسخة احتياطية أولًا.') }}</p>
@@ -57,7 +97,7 @@ import { GeminiClient, aiErrorMessage } from '../../core/ai/gemini.client';
     </div>
   `,
 })
-export class SettingsPage {
+export class SettingsPage implements OnInit {
   protected readonly lang = inject(LanguageService);
   protected readonly theme = inject(ThemeService);
   private readonly settings = inject(SettingsService);
@@ -68,6 +108,49 @@ export class SettingsPage {
   protected readonly cfg = APP_CONFIG;
   protected readonly company = signal(this.settings.setup().companyName);
   private readonly gemini = inject(GeminiClient);
+  private readonly profiles = inject(CompanyProfileService);
+  protected readonly defaultLogo = DEFAULT_LOGO;
+  protected readonly profile = signal<CompanyProfile>({ name: '', phone: '', address: '', logo: '', footer: '' });
+  protected readonly about = signal('');
+  protected readonly memory = signal<string[]>([]);
+
+  async ngOnInit(): Promise<void> {
+    this.profile.set(await this.profiles.get());
+    this.about.set(await this.settings.get<string>(PERSONAL_KEYS.about, ''));
+    this.memory.set(await this.settings.get<string[]>(PERSONAL_KEYS.memory, []));
+  }
+
+  protected setProfile(key: keyof CompanyProfile, v: string): void {
+    this.profile.update((p) => ({ ...p, [key]: v }));
+  }
+
+  protected async onLogo(el: HTMLInputElement): Promise<void> {
+    const f = el.files?.[0];
+    el.value = '';
+    if (!f) return;
+    try {
+      this.setProfile('logo', await this.profiles.logoFromFile(f));
+      await this.saveProfile();
+    } catch (e: any) {
+      this.toast.error(String(e?.message || e));
+    }
+  }
+
+  protected async saveProfile(): Promise<void> {
+    await this.profiles.save(this.profile());
+    this.toast.success(this.lang.t('Saved', 'تم الحفظ'));
+  }
+
+  protected async saveAbout(): Promise<void> {
+    await this.settings.set(PERSONAL_KEYS.about, this.about().trim());
+    this.toast.success(this.lang.t('Saved', 'تم الحفظ'));
+  }
+
+  protected async forget(i: number): Promise<void> {
+    const next = this.memory().filter((_, idx) => idx !== i);
+    this.memory.set(next);
+    await this.settings.set(PERSONAL_KEYS.memory, next);
+  }
   protected readonly aiBusy = signal(false);
   protected readonly aiStatus = signal('');
 

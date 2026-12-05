@@ -28,6 +28,24 @@ export interface AiPlan {
   /** معلومات ناقصة أو حاجات محتاجة توضيح */
   questions: string[];
   actions: AiAction[];
+  /** اقتراحات قصيرة مفيدة للشغل */
+  suggestions?: string[];
+  /** اتحفظت خلاص */
+  saved?: boolean;
+  /** فيه خطة أحدث منها في الشات (بعد ما المستخدم جاوب أو عدّل) */
+  superseded?: boolean;
+}
+
+export interface ChatMsg {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  /** أسماء الملفات اللي اتبعتت (الملفات نفسها مابتتخزنش) */
+  files?: { name: string; kind: AiAttachment['kind'] }[];
+  /** رد المساعد: أسئلة + actions + اقتراحات */
+  plan?: AiPlan;
+  error?: string;
+  at: string;
 }
 
 /** جزء من المدخلات بيتبعت لـ Gemini (نص أو ملف base64) */

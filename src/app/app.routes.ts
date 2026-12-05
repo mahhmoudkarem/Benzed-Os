@@ -11,6 +11,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.Login),
   },
   {
+    path: 'print/invoice/:id',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/print/invoice-print').then((m) => m.InvoicePrint),
+  },
+  {
     path: 'setup',
     canActivate: [authGuard, setupPageGuard],
     loadComponent: () => import('./features/setup/setup').then((m) => m.Setup),
