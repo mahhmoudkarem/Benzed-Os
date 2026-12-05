@@ -1,17 +1,23 @@
 import { Routes } from '@angular/router';
 import { setupGuard, setupPageGuard } from './core/services/setup.guard';
+import { authGuard, guestGuard } from './core/auth/auth.guard';
 
 const t = (en: string, ar: string) => ({ crumb: { en, ar } });
 
 export const routes: Routes = [
   {
+    path: 'login',
+    canActivate: [guestGuard],
+    loadComponent: () => import('./features/auth/login').then((m) => m.Login),
+  },
+  {
     path: 'setup',
-    canActivate: [setupPageGuard],
+    canActivate: [authGuard, setupPageGuard],
     loadComponent: () => import('./features/setup/setup').then((m) => m.Setup),
   },
   {
     path: '',
-    canActivate: [setupGuard],
+    canActivate: [authGuard, setupGuard],
     loadComponent: () => import('./layouts/app-layout/app-layout').then((m) => m.AppLayout),
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },

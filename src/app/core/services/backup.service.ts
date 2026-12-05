@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { DbService } from './db.service';
 import { SettingsService } from './settings.service';
 import { SeedService } from './seed.service';
+import { SyncService } from '../sync/sync.service';
 import { APP_CONFIG } from '../config/app-config';
 import { BACKUP_TABLES, ledgerGuard } from '../db/benzed-db';
 import { cairoDate, isoNow } from '../utils/date';
@@ -34,6 +35,7 @@ export class BackupService {
   private readonly db = inject(DbService).db;
   private readonly settings = inject(SettingsService);
   private readonly seed = inject(SeedService);
+  private readonly sync = inject(SyncService);
 
   async buildExport(): Promise<{ json: string; counts: Record<string, number>; records: number }> {
     const data: Record<string, any[]> = {};
@@ -166,6 +168,8 @@ export class BackupService {
     await this.settings.load();
     const now = isoNow();
     await this.db.backups.add({ id: uid(), kind: 'import', fileName, size: 0, at: now, note: 'replace', records: total, createdAt: now, updatedAt: now });
+    // clear() مابيعديش على الـ hooks، فنخلّي السحابة نسخة من الجهاز بعد الاستعادة
+    await this.mirrorToCloud();
     return total;
   }
 
@@ -203,5 +207,16 @@ export class BackupService {
     await this.settings.load();
     const now = isoNow();
     await this.db.backups.add({ id: uid(), kind: 'reset', fileName: '', size: 0, at: now, note: 'reset', records: 0, createdAt: now, updatedAt: now });
+    await this.mirrorToCloud();
+  }
+
+  private async mirrorToCloud(): Promise<void> {
+    try {
+      await this.sync.mirror();
+    } catch (e) {
+      // لو النت فاصل: هتتعمل تاني من زرار المزامنة… الأفضل تعيد العملية والنت شغال
+      console.error('Cloud mirror failed', e);
+      throw new Error('Saved on this device, but the cloud could not be updated. Check your internet and repeat the operation.');
+    }
   }
 }

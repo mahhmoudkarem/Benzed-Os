@@ -1,10 +1,13 @@
-import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { LanguageService } from '../../core/services/LanguageService/language-service';
 import { ThemeService } from '../../core/services/theme.service';
 import { NotificationService } from '../../core/services/notification.service';
 import { BackgroundService } from '../../core/services/background.service';
 import { SettingsService } from '../../core/services/settings.service';
+import { SyncService } from '../../core/sync/sync.service';
+import { SessionService } from '../../core/auth/session.service';
+import { AuthService } from '../../core/auth/auth.service';
 import { Icon } from '../../shared/components/icon';
 import { Breadcrumb } from '../../shared/components/breadcrumb';
 import { ToastHost } from '../../shared/components/toast-host';
@@ -58,8 +61,16 @@ interface NavGroup {
             }
           }
         </nav>
-        <div class="p-3 border-t border-line text-[11px] text-muted">
-          {{ lang.t('Local data · single device', 'بيانات محلية · جهاز واحد') }}
+        <div class="p-3 border-t border-line text-[11px] text-muted flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <span class="inline-block w-2 h-2 rounded-full" [style.background]="syncColor()"></span>
+            <span>{{ syncLabel() }}</span>
+            @if (sync.pending() > 0) {
+              <span>· {{ sync.pending() }} {{ lang.t('pending', 'مستني الرفع') }}</span>
+            }
+          </div>
+          <div class="truncate" dir="ltr" [style.text-align]="lang.isArabic() ? 'right' : 'left'">{{ auth.user()?.email }}</div>
+          <button class="btn btn-sm w-full" type="button" (click)="logout()">{{ lang.t('Log out', 'تسجيل الخروج') }}</button>
         </div>
       </aside>
 
@@ -68,6 +79,10 @@ interface NavGroup {
           <button class="icon-btn lg:hidden" type="button" (click)="menuOpen.set(true)" aria-label="Menu"><app-icon name="menu" /></button>
           <app-breadcrumb />
           <div class="flex-1"></div>
+          <button class="icon-btn" type="button" (click)="sync.syncNow()" [title]="lang.t('Sync now', 'زامن دلوقتي') + ' · ' + syncLabel()">
+            <span [class.animate-spin]="sync.status() === 'syncing'" class="inline-flex"><app-icon name="refresh" /></span>
+            <span class="absolute top-1 end-1 w-2 h-2 rounded-full" [style.background]="syncColor()"></span>
+          </button>
           <button class="btn btn-sm" type="button" (click)="lang.toggle()" [title]="lang.t('Switch language', 'تغيير اللغة')">
             <app-icon name="globe" [size]="15" /> {{ lang.isArabic() ? 'English' : 'العربية' }}
           </button>
@@ -82,6 +97,18 @@ interface NavGroup {
           </a>
         </header>
         <main class="flex-1 overflow-y-auto p-4 md:p-6">
+          @if (showRefresh()) {
+            <div class="card card-pad mb-3 flex items-center justify-between gap-3 flex-wrap">
+              <span class="text-[13px]">{{ lang.t('New data arrived from your other device.', 'فيه داتا جديدة جت من جهازك التاني.') }}</span>
+              <button class="btn btn-sm btn-primary" type="button" (click)="reloadView()">{{ lang.t('Refresh page', 'حدّث الصفحة') }}</button>
+            </div>
+          }
+          @if (sync.conflicts().length) {
+            <div class="card card-pad mb-3 text-[13px]" style="border-inline-start: 4px solid var(--danger)">
+              {{ lang.t('Some records from the cloud were not applied because their number already exists on this device (e.g. the same invoice number created on two devices while offline). Check them:', 'فيه سجلات من السحابة ماتطبقتش لأن رقمها موجود بالفعل على الجهاز (مثلًا نفس رقم الفاتورة اتعمل على جهازين والنت فاصل). راجعها:') }}
+              <span dir="ltr"> {{ sync.conflicts().join(', ') }}</span>
+            </div>
+          }
           <router-outlet />
         </main>
       </div>
@@ -97,6 +124,20 @@ export class AppLayout implements OnInit {
   protected readonly settings = inject(SettingsService);
   private readonly background = inject(BackgroundService);
   private readonly router = inject(Router);
+  protected readonly sync = inject(SyncService);
+  protected readonly auth = inject(AuthService);
+  private readonly session = inject(SessionService);
+  /** رقم آخر تحديث من السحابة الصفحة الحالية شافته */
+  private readonly seenRevision = signal(this.sync.remoteRevision());
+  protected readonly showRefresh = computed(() => this.sync.remoteRevision() !== this.seenRevision());
+  protected readonly syncColor = computed(() => ({ idle: '#16a34a', syncing: '#f59e0b', offline: '#9ca3af', error: '#dc2626' })[this.sync.status()]);
+  protected readonly syncLabel = computed(() => {
+    const s = this.sync.status();
+    if (s === 'syncing') return this.lang.t('Syncing…', 'بيزامن…');
+    if (s === 'offline') return this.lang.t('Offline · saved on device', 'أوفلاين · محفوظ على الجهاز');
+    if (s === 'error') return this.lang.t('Sync error', 'خطأ في المزامنة');
+    return this.lang.t('Synced', 'متزامن');
+  });
   protected readonly menuOpen = signal(false);
 
   protected readonly groups: NavGroup[] = [
@@ -152,13 +193,29 @@ export class AppLayout implements OnInit {
 
   constructor() {
     this.router.events.subscribe((e) => {
-      if (e instanceof NavigationEnd) this.menuOpen.set(false);
+      if (e instanceof NavigationEnd) {
+        this.menuOpen.set(false);
+        // أي صفحة بتتفتح بتقرا أحدث داتا، فمش محتاجين زرار التحديث
+        this.seenRevision.set(this.sync.remoteRevision());
+      }
     });
   }
 
   ngOnInit(): void {
     void this.notify.refreshCount();
     this.background.start();
+  }
+
+  /** بيعيد فتح الصفحة الحالية عشان تقرا الداتا الجديدة */
+  async reloadView(): Promise<void> {
+    const url = this.router.url;
+    const tmp = url.startsWith('/settings') ? '/dashboard' : '/settings';
+    await this.router.navigateByUrl(tmp, { skipLocationChange: true });
+    await this.router.navigateByUrl(url);
+  }
+
+  async logout(): Promise<void> {
+    if (await this.session.logout()) await this.router.navigateByUrl('/login');
   }
 
   @HostListener('window:resize')

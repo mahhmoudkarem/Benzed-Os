@@ -16,6 +16,7 @@
     "@angular/forms": "^22.1.0",
     "@angular/platform-browser": "^22.1.0",
     "@angular/router": "^22.1.0",
+    "@supabase/supabase-js": "^2.120.0",
     "chart.js": "^4.4.7",
     "dexie": "^4.0.10",
     "exceljs": "^4.4.0",
