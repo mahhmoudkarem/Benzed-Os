@@ -5,7 +5,7 @@ import { ReportService } from './report.service';
 import { LanguageService } from './LanguageService/language-service';
 import { NotificationService } from './notification.service';
 import { ActivityService } from './activity.service';
-import { addDays, cairoDate, datesList, isoNow } from '../utils/date';
+import { addDays, cairoDate, cairoHour, datesList, isoNow } from '../utils/date';
 import { uid } from '../utils/id';
 import { fmt } from '../utils/format';
 
@@ -16,6 +16,14 @@ import { fmt } from '../utils/format';
  *  - والتطبيق مفتوح: كل دقيقة بنقارن تاريخ القاهرة، ولما اليوم يتغير (بعد 00:00) نولّد تقرير اليوم اللي خلص.
  * منع التكرار: فهرس فريد على التاريخ + قفل بين التبويبات + فحص قبل التوليد.
  */
+/**
+ * آخر يوم مسموح نولّد له تقرير دلوقتي.
+ * تقرير اليوم اللي فات مايتولّدش قبل الساعة المحددة (افتراضي 6 الصبح) — عشان يكون اليوم خلص فعلاً.
+ */
+export function lastReportableDate(today: string, hour: number, nowHour: number): string {
+  return nowHour >= hour ? addDays(today, -1) : addDays(today, -2);
+}
+
 @Injectable({ providedIn: 'root' })
 export class ReportSchedulerService {
   private readonly db = inject(DbService).db;
@@ -62,10 +70,15 @@ export class ReportSchedulerService {
     }
   }
 
-  /** يولّد كل التقارير الناقصة من تاريخ الإعداد (بحد أقصى 31 يوم) حتى أمس بتوقيت القاهرة */
+  /**
+   * يولّد كل التقارير الناقصة من تاريخ الإعداد (بحد أقصى 31 يوم) بتوقيت القاهرة.
+   * تقرير اليوم المنتهي بيتولّد بعد الساعة المحددة في الإعدادات (افتراضي 6 الصبح)،
+   * مش بعد منتصف الليل — عشان التقرير يطلع بعد ما تكون كل حركات اليوم اتسجلت.
+   */
   private async catchUp(): Promise<void> {
     const today = cairoDate();
-    const yesterday = addDays(today, -1);
+    const hour = await this.reportsHour();
+    const yesterday = lastReportableDate(today, hour, cairoHour());
     const setup = this.settings.setup().completedAt || today;
     const earliest = addDays(today, -31);
     const from = setup > earliest ? setup : earliest;
@@ -76,6 +89,12 @@ export class ReportSchedulerService {
       const trigger = missing.length > 1 || d !== yesterday ? 'catchup' : 'auto';
       await this.generate(d, trigger);
     }
+  }
+
+  /** الساعة (بتوقيت القاهرة) اللي بيتولّد فيها تقرير اليوم اللي فات */
+  async reportsHour(): Promise<number> {
+    const h = await this.settings.get<number>('reports.hour', 6);
+    return Number.isFinite(h) && h >= 0 && h <= 23 ? h : 6;
   }
 
   /** توليد (أو إعادة توليد) تقرير لتاريخ معين. التاريخ الواحد = تقرير واحد دائمًا. */

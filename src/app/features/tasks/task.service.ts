@@ -26,6 +26,9 @@ export class TaskService {
         if (v['clientId'] && v['clientId'] !== p.clientId) throw new Error('The selected project belongs to a different client.');
         v['clientId'] = p.clientId;
       }
+      // مهمة بتاريخ استحقاق قديم (متأخرة أصلًا) لازم تتسجل. لو مفيش تاريخ بدء،
+      // بناخده من تاريخ الاستحقاق بدل ما نفترض النهاردة ونرفضها.
+      if (!v['startDate'] && v['dueDate']) v['startDate'] = v['dueDate'];
       if (v['startDate'] && v['dueDate'] && v['dueDate'] < v['startDate']) throw new Error('Due date cannot be before the start date.');
       // الحالة التلقائية: مهمة جديدة بموظف = مُسندة
       if (v['assigneeId'] && v['status'] === 'new') v['status'] = 'assigned';

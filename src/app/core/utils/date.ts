@@ -14,6 +14,18 @@ export function cairoMonth(d: Date = new Date()): string {
   return cairoDate(d).slice(0, 7);
 }
 
+/** الساعة الحالية بتوقيت القاهرة (0-23) — بتُستخدم في جدولة التقارير */
+export function cairoHour(d: Date = new Date()): number {
+  const h = Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: APP_CONFIG.timezone,
+      hour: '2-digit',
+      hour12: false,
+    }).format(d),
+  );
+  return h === 24 ? 0 : h;
+}
+
 export function isoNow(): string {
   return new Date().toISOString();
 }
