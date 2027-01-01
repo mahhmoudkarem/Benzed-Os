@@ -44,7 +44,7 @@ export function taskConfig(): EntityConfig {
       { key: 'assigneeId', label: { en: 'Assigned employee', ar: 'الموظف المسؤول' }, type: 'select', lookup: L_EMPLOYEE },
       { key: 'priority', label: { en: 'Priority', ar: 'الأولوية' }, type: 'select', options: PRIORITY, required: true, default: 'medium' },
       { key: 'status', label: { en: 'Status', ar: 'الحالة' }, type: 'select', options: TASK_STATUS, required: true, default: 'new' },
-      { key: 'startDate', label: { en: 'Start date', ar: 'تاريخ البدء' }, type: 'date', default: '$today' },
+      { key: 'startDate', label: { en: 'Start date', ar: 'تاريخ البدء' }, type: 'date' },
       { key: 'dueDate', label: { en: 'Due date', ar: 'تاريخ الاستحقاق' }, type: 'date', required: true },
       { key: 'estimatedHours', label: { en: 'Estimated duration (hours)', ar: 'المدة المقدرة (ساعات)' }, type: 'number', min: 0, default: 0 },
       { key: 'actualHours', label: { en: 'Actual duration (hours)', ar: 'المدة الفعلية (ساعات)' }, type: 'number', min: 0, default: 0 },

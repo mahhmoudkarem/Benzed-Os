@@ -21,12 +21,18 @@ import { EmptyState, Loading } from '../../shared/components/state-views';
     <div class="card card-pad mb-3 text-[13px]" style="border-inline-start: 4px solid var(--warning)">
       <b>{{ lang.t('How scheduling works', 'كيف تعمل الجدولة') }}</b>
       <div class="text-muted mt-1">
-        {{ lang.t('This is a frontend-only app: reports are generated only while BENZED OS is open. After midnight (Cairo) the report for the finished day is generated automatically. When you open the app, any missed days are generated (up to 31 days). One report per date; nothing runs while the browser is closed.', 'هذا تطبيق واجهة فقط: التقارير تُنشأ فقط أثناء فتح BENZED OS. بعد منتصف الليل (بتوقيت القاهرة) يُنشأ تقرير اليوم المنتهي تلقائيًا. عند فتح التطبيق تُنشأ الأيام الفائتة (حتى 31 يومًا). تقرير واحد لكل تاريخ؛ ولا يعمل شيء والمتصفح مغلق.') }}
+        {{ lang.t('This is a frontend-only app: reports are generated only while BENZED OS is open. The report for a finished day is generated at the hour set below (Cairo time), not at midnight. When you open the app, any missed days are generated (up to 31 days). One report per date; nothing runs while the browser is closed.', 'هذا تطبيق واجهة فقط: التقارير تُنشأ فقط أثناء فتح BENZED OS. تقرير اليوم المنتهي يُنشأ في الساعة المحددة تحت (بتوقيت القاهرة)، مش بعد منتصف الليل. عند فتح التطبيق تُنشأ الأيام الفائتة (حتى 31 يومًا). تقرير واحد لكل تاريخ؛ ولا يعمل شيء والمتصفح مغلق.') }}
       </div>
     </div>
 
     <div class="card card-pad mb-3 flex flex-wrap items-center gap-3">
       <label class="flex items-center gap-2 text-[13px]"><input type="checkbox" [checked]="enabled()" (change)="toggle($any($event.target).checked)" /> {{ lang.t('Automatic daily generation', 'الإنشاء اليومي التلقائي') }}</label>
+      <label class="flex items-center gap-2 text-[13px]">{{ lang.t('At', 'الساعة') }}
+        <select class="input" style="width: auto" [value]="hour()" (change)="setHour(+$any($event.target).value)">
+          @for (h of hours; track h) {<option [value]="h">{{ hourLabel(h) }}</option>}
+        </select>
+        {{ lang.t('Cairo time', 'بتوقيت القاهرة') }}
+      </label>
       <div class="flex-1"></div>
       <input class="input" style="width: auto" type="date" [value]="date()" [max]="today" (change)="date.set($any($event.target).value)" />
       <button class="btn btn-primary" type="button" [disabled]="scheduler.running()" (click)="generate(date())"><app-icon name="file" [size]="15" /> {{ lang.t('Generate for this date', 'إنشاء لهذا التاريخ') }}</button>
@@ -76,6 +82,8 @@ export class ReportsCenter implements OnInit {
   protected readonly reports = signal<DailyReport[]>([]);
   protected readonly enabled = signal(true);
   protected readonly date = signal(cairoDate());
+  protected readonly hour = signal(6);
+  protected readonly hours = Array.from({ length: 24 }, (_, i) => i);
 
   ngOnInit(): void {
     void this.load();
@@ -85,6 +93,7 @@ export class ReportsCenter implements OnInit {
     const list = await this.db.dailyReports.toArray();
     this.reports.set(list.sort((a, b) => b.date.localeCompare(a.date)));
     this.enabled.set(await this.settings.get<boolean>('reports.enabled', true));
+    this.hour.set(await this.scheduler.reportsHour());
     this.loading.set(false);
   }
 
@@ -95,6 +104,24 @@ export class ReportsCenter implements OnInit {
   protected async toggle(v: boolean): Promise<void> {
     this.enabled.set(v);
     await this.settings.set('reports.enabled', v);
+  }
+
+  protected hourLabel(h: number): string {
+    const d = new Date(Date.UTC(2026, 0, 1, h, 0, 0));
+    return new Intl.DateTimeFormat(this.lang.lang() === 'ar' ? 'ar-EG' : 'en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'UTC',
+    }).format(d);
+  }
+
+  protected async setHour(h: number): Promise<void> {
+    this.hour.set(h);
+    await this.settings.set('reports.hour', h);
+    await this.scheduler.check();
+    await this.load();
+    this.toast.info(this.lang.t('Report hour updated', 'تم تحديث ساعة التقرير'));
   }
 
   protected async generate(date: string): Promise<void> {

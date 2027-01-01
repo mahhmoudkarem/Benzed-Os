@@ -11,6 +11,9 @@ export class DataService {
   private readonly settings = inject(SettingsService);
 
   async snapshot(): Promise<Snapshot> {
+    // لو الإعدادات لسه ما اتحمّلتش، تاريخ البداية بيبقى النهاردة — وده كان بيخلّي
+    // "الإيراد من البداية" صفر في المساعد المالي والتقارير. بنحمّلها قبل اللقطة.
+    if (!this.settings.setup().done) await this.settings.load();
     const [accounts, lines, entries, invoices, payments, transactions, assets, capital, recurring, clients, employees, projects, tasks, campaigns, content] = await Promise.all([
       this.db.accounts.toArray(),
       this.db.journalLines.toArray(),
@@ -30,7 +33,8 @@ export class DataService {
     ]);
     return {
       today: cairoDate(),
-      setupDate: this.settings.setup().completedAt || cairoDate(),
+      // مفيش تاريخ بداية معروف = نحسب من الأول خالص بدل ما نستبعد كل الحركات القديمة
+      setupDate: this.settings.setup().completedAt || '2000-01-01',
       accounts,
       lines,
       entries,
